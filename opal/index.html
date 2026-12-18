@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opal glyph system</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f1f0ec,#0b0b0c);--ink:light-dark(#121213,#f2f0ea);--mute:light-dark(#6c6a65,#8d8b86);--chip:light-dark(#e5e3de,#17171a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr) auto;-webkit-font-smoothing:antialiased}
+header{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 16px;padding:20px max(4vw,16px) 0}
+.brand{font-weight:500;font-size:18px;letter-spacing:-.01em}
+main{position:relative}
+#wrap{position:absolute;inset:8px max(4vw,16px);display:grid;place-items:center}
+canvas{display:block;color:var(--ink);touch-action:none;cursor:crosshair;-webkit-tap-highlight-color:transparent}
+footer{display:grid;justify-items:center;gap:12px;padding:4px max(4vw,16px) max(24px,env(safe-area-inset-bottom,0px))}
+.bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
+.seg{display:flex;gap:4px;padding:4px;background:var(--chip);border-radius:999px}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.seg button{position:relative;min-height:44px;padding:0 16px;border-radius:999px;color:var(--mute);font-size:15px;transition:background .25s,color .25s}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.seg button[aria-pressed=true]::after{content:"";position:absolute;left:16px;right:16px;bottom:8px;height:2px;border-radius:2px;background:currentColor;opacity:.35;transform-origin:left;transform:scaleX(var(--p,0))}
+#play{width:52px;height:52px;border-radius:50%;background:var(--chip);display:grid;place-items:center}
+#play svg{width:16px;height:16px;fill:currentColor}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+@media(max-width:480px){.seg button{padding:0 12px;font-size:14px}.seg button[aria-pressed=true]::after{left:12px;right:12px}}
+@media(prefers-reduced-motion:reduce){.seg button{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Opal Electronics</div>
+</header>
+<main><div id="wrap"><canvas id="grid" role="img" aria-label="Dot grid showing the current device glyph"></canvas></div></main>
+<footer>
+  <div class="bar">
+    <div class="seg" id="seg"></div>
+    <button id="play" aria-label="Pause auto-cycle"></button>
+  </div>
+</footer>
+<script>
+{
+/* ============================================================
+   GRID
+   One shared grid. Every cell holds one dot that never moves.
+   A glyph only says how big the dot in each cell should be;
+   all motion is shown by dots growing and shrinking.
+   ============================================================ */
+const COLS = 17, ROWS = 17;          // odd numbers keep a true center dot
+const R_MIN = 0.07, R_MAX = 0.47;    // dot radius as a share of one cell (resting dot, fullest dot)
+const HOLD = 4.2;                    // seconds per glyph when auto-cycling
+const SPRING = [150, 17];            // size spring [stiffness, damping]: lower damping = more overshoot
+const FLOW = 0.45;                   // seconds for the size wave to cross the full grid during a switch
+const CREST = 0.3;                   // extra swell as the wave passes each changing dot (0 = none)
+
+/* ============================================================
+   GLYPHS
+   size(x, y, col, row) returns 0..1 for each cell.
+     x, y run from -1 to 1 across the grid, center is 0,0.
+     0 = resting dot, 1 = full dot. In-between sizes are fine.
+   idle(x, y, t, s) is optional: the living motion while a glyph
+   is shown. s is the base size, t is time in seconds.
+   You can also draw a glyph as text with fromMap([...]):
+     '.' = rest, '1'..'9' = 10%..90%, '#' = full. It is centered.
+   ============================================================ */
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const fromMap = rows => (x, y, c, r) => {
+  const r0 = Math.floor((ROWS - rows.length) / 2), c0 = Math.floor((COLS - rows[0].length) / 2);
+  const ch = (rows[r - r0] || '')[c - c0];
+  return ch === '#' ? 1 : (ch >= '1' && ch <= '9') ? ch / 10 : 0;
+};
+
+const GLYPHS = [
+  {
+    name: 'Camera',
+    size: (x, y) => { const d = Math.hypot(x, y); return d < .15 ? .8 : clamp(1 - Math.abs(d - .7) / .17); },
+    idle: (x, y, t, s) => {
+      const d = Math.hypot(x, y);
+      if (d < .15) return s * (.88 + .12 * Math.sin(t * 2.2));
+      return s * (.78 + .22 * Math.cos(Math.atan2(y, x) - t * 1.5));
+    }
+  },
+  {
+    name: 'Small device',
+    size: (x, y) => Math.pow(clamp(1 - Math.hypot(x, y) / .44), .8),
+    idle: (x, y, t, s) => s * (.84 + .16 * Math.sin(t * 1.6 - Math.hypot(x, y) * 7))
+  },
+  {
+    name: 'The table',
+    size: (x, y) => { const ay = Math.abs(y); return (ay < .02 ? 1 : ay < .14 ? .55 : 0) * clamp((.9 - Math.abs(x)) / .16); },
+    idle: (x, y, t, s) => { const p = -1.2 + ((t * .45) % 1) * 2.4; return s * (.7 + .3 * Math.exp(-(((x - p) / .22) ** 2))); }
+  }
+  // Example of a hand-drawn glyph:
+  // { name: 'Plus', size: fromMap([
+  //     '..#..',
+  //     '..#..',
+  //     '#####',
+  //     '..#..',
+  //     '..#..' ]) }
+];
+
+/* ============================================================
+   ENGINE (no need to touch below to add glyphs)
+   ============================================================ */
+const HALF = (Math.max(COLS, ROWS) - 1) / 2;
+const cells = [];
+for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++)
+  cells.push({ c, r, x: (c - (COLS - 1) / 2) / HALF, y: (r - (ROWS - 1) / 2) / HALF });
+for (const g of GLYPHS) g.T = cells.map(p => clamp(g.size(p.x, p.y, p.c, p.r)));
+
+// distance from each cell to the nearest lit cell of each glyph (0 inside the glyph)
+for (const g of GLYPHS) {
+  const lit = cells.filter((_, i) => g.T[i] > .03);
+  g.F = cells.map(p => lit.length ? Math.min(...lit.map(q => Math.hypot(p.x - q.x, p.y - q.y))) : 1);
+}
+
+const rm = matchMedia('(prefers-reduced-motion: reduce)');
+let reduced = rm.matches;
+
+// one fixed dot per cell. Until its start time "at" it still shows glyph pg, then glyph g.
+const dots = cells.map(() => ({ g: 0, pg: 0, at: 0, ch: false, s: 0, vs: 0 }));
+let cur = 0, auto = !reduced, clock = performance.now() / 1000, lastSwitch = clock;
+
+// Switch glyphs with a size wave. Growing dots start next to the old shape and
+// spread outward; shrinking dots far from the new shape go first and the rest
+// follow inward. Nothing moves, but the mass reads as flowing into the new shape.
+function go(n, now) {
+  n = (n + GLYPHS.length) % GLYPHS.length;
+  if (n === cur) return;
+  const from = dots.map(d => now >= d.at ? d.g : d.pg);
+  const Fo = GLYPHS[cur].F, Fn = GLYPHS[n].F, Tn = GLYPHS[n].T;
+  let far = 0;
+  dots.forEach((d, i) => { if (GLYPHS[from[i]].T[i] > Tn[i] + .02) far = Math.max(far, Fn[i]); });
+  dots.forEach((d, i) => {
+    const a = GLYPHS[from[i]].T[i], b = Tn[i];
+    const delay = b > a + .02 ? Fo[i] * FLOW : a > b + .02 ? (far - Fn[i]) * FLOW : 0;
+    d.pg = from[i]; d.g = n; d.ch = Math.abs(a - b) > .02;
+    d.at = reduced ? now : now + delay;
+  });
+  cur = n; lastSwitch = now;
+  render();
+}
+
+/* ---------- canvas ---------- */
+const cv = document.getElementById('grid'), ctx = cv.getContext('2d'), wrap = document.getElementById('wrap');
+let side = 300, cp = 300 / COLS, ink = '#111';
+const readInk = () => { ink = getComputedStyle(cv).color; };
+const themeObs = new MutationObserver(readInk);
+themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readInk);
+readInk();
+
+function size() {
+  side = Math.max(120, Math.floor(Math.min(wrap.clientWidth, wrap.clientHeight, 760)));
+  cp = side / Math.max(COLS, ROWS);
+  const dpr = Math.min(devicePixelRatio || 1, 3);
+  cv.style.width = cv.style.height = side + 'px';
+  cv.width = cv.height = Math.round(side * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+const sizeObs = new ResizeObserver(size);
+sizeObs.observe(wrap);
+size();
+
+/* ---------- pointer, touch, ripples ---------- */
+const ptr = { x: 0, y: 0, on: false, a: 0, sx: 0, sy: 0, down: false };
+const ripples = [];
+const toGrid = e => {
+  const b = cv.getBoundingClientRect();
+  return { x: (e.clientX - b.left - side / 2) / (HALF * cp), y: (e.clientY - b.top - side / 2) / (HALF * cp) };
+};
+cv.addEventListener('pointermove', e => { const p = toGrid(e); ptr.x = p.x; ptr.y = p.y; ptr.on = true; });
+cv.addEventListener('pointerleave', () => { ptr.on = false; });
+cv.addEventListener('pointerdown', e => {
+  const p = toGrid(e); Object.assign(ptr, p, { on: true, down: true, sx: e.clientX, sy: e.clientY });
+  if (!reduced) ripples.push({ x: p.x, y: p.y, t: clock });
+  cv.setPointerCapture(e.pointerId);
+});
+const lift = e => {
+  if (!ptr.down) return;
+  ptr.down = false;
+  if (e.pointerType !== 'mouse') ptr.on = false;
+  const dx = e.clientX - ptr.sx, dy = e.clientY - ptr.sy;
+  if (Math.abs(dx) > 40 && Math.abs(dx) > 1.5 * Math.abs(dy)) { setAuto(false); go(cur + (dx < 0 ? 1 : -1), clock); }
+};
+cv.addEventListener('pointerup', lift);
+cv.addEventListener('pointercancel', lift);
+
+/* ---------- controls ---------- */
+const seg = document.getElementById('seg'), play = document.getElementById('play');
+seg.innerHTML = GLYPHS.map((g, i) => `<button id="glyph-${i}" data-i="${i}" aria-pressed="false">${g.name}</button>`).join('');
+const btns = [...seg.children];
+seg.addEventListener('click', e => { const b = e.target.closest('button'); if (b) { setAuto(false); go(+b.dataset.i, clock); } });
+const ICON = { pause: '<svg viewBox="0 0 16 16"><rect x="3" y="2" width="3.5" height="12" rx="1"/><rect x="9.5" y="2" width="3.5" height="12" rx="1"/></svg>', play: '<svg viewBox="0 0 16 16"><path d="M4 2.2v11.6c0 .8.9 1.3 1.6.8l8.6-5.8c.6-.4.6-1.2 0-1.6L5.6 1.4C4.9.9 4 1.4 4 2.2z"/></svg>' };
+function setAuto(on) {
+  auto = on; lastSwitch = clock;
+  play.innerHTML = on ? ICON.pause : ICON.play;
+  play.setAttribute('aria-label', on ? 'Pause auto-cycle' : 'Play auto-cycle');
+  if (!on) btns.forEach(b => b.style.setProperty('--p', 0));
+}
+play.addEventListener('click', () => setAuto(!auto));
+addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight') { setAuto(false); go(cur + 1, clock); }
+  else if (e.key === 'ArrowLeft') { setAuto(false); go(cur - 1, clock); }
+  else if (e.key >= '1' && e.key <= '9' && +e.key <= GLYPHS.length) { setAuto(false); go(+e.key - 1, clock); }
+  else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); setAuto(!auto); }
+});
+rm.addEventListener('change', e => { reduced = e.matches; if (reduced) setAuto(false); });
+function render() {
+  btns.forEach((b, i) => b.setAttribute('aria-pressed', i === cur));
+}
+
+/* ---------- frame loop ---------- */
+let last = performance.now() / 1000;
+function frame(ms) {
+  const t = ms / 1000, dt = Math.min(Math.max(t - last, 0), 1 / 30);
+  last = t; clock = t;
+  if (auto && !reduced && t - lastSwitch > HOLD) go(cur + 1, t);
+  if (auto) { const b = btns[cur]; if (b) b.style.setProperty('--p', clamp((t - lastSwitch) / HOLD)); }
+  ptr.a += ((ptr.on && !reduced ? 1 : 0) - ptr.a) * Math.min(1, dt * 8);
+  for (let i = ripples.length - 1; i >= 0; i--) if (t - ripples[i].t > 1.4) ripples.splice(i, 1);
+
+  ctx.clearRect(0, 0, side, side);
+  ctx.fillStyle = ink;
+  const [ks, ds] = SPRING;
+  dots.forEach((d, i) => {
+    const on = t >= d.at, G = GLYPHS[on ? d.g : d.pg], p = cells[i];
+    let s = G.T[i];
+    if (!reduced) {
+      if (s > 0 && G.idle) s = G.idle(p.x, p.y, t, s);
+      if (d.ch) { const k = t - d.at; if (k > -.3 && k < .4) s += CREST * Math.exp(-((k / .09) ** 2)); }
+      if (ptr.a > .001) {
+        const dd = Math.hypot(p.x - ptr.x, p.y - ptr.y), f = Math.exp(-((dd / .28) ** 2)) * ptr.a;
+        s += .45 * f * (1 - s * .5);
+      }
+      for (const r of ripples) {
+        const age = t - r.t, dd = Math.hypot(p.x - r.x, p.y - r.y);
+        s += .5 * Math.exp(-(((dd - age * 1.6) / .12) ** 2)) * (1 - age / 1.4);
+      }
+      s = Math.min(s, 1.4);
+      d.vs += ((s - d.s) * ks - d.vs * ds) * dt; d.s += d.vs * dt;
+    } else { d.s = s; d.vs = 0; }
+    const sv = clamp(d.s, 0, 1.15);
+    ctx.globalAlpha = .2 + .8 * clamp(sv / .3);
+    ctx.beginPath();
+    ctx.arc(side / 2 + p.x * HALF * cp, side / 2 + p.y * HALF * cp, cp * (R_MIN + (R_MAX - R_MIN) * sv), 0, 7);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  requestAnimationFrame(frame);
+}
+setAuto(auto);
+render();
+if (reduced) dots.forEach((d, i) => { d.s = GLYPHS[0].T[i]; });
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
