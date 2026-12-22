@@ -194,7 +194,13 @@ html.lock{overflow:hidden}
 .ck{display:flex;gap:18px;font-size:13px;color:var(--dim);text-transform:uppercase;letter-spacing:-.005em}.ck b{color:var(--red);font-weight:500}
 .ct{margin:clamp(14px,2vh,24px) 0 0;font-family:var(--fh);font-weight:400;font-size:clamp(60px,11.5vw,220px);line-height:.88;letter-spacing:-.06em;text-transform:lowercase;padding-bottom:.06em}
 .csub{margin:clamp(14px,2vh,22px) 0 0;font-family:var(--fh);font-size:clamp(20px,2vw,32px);line-height:1.15;letter-spacing:-.025em;color:var(--dim);max-width:22em}
-.chero{margin:clamp(40px,7vh,80px) 0 0;aspect-ratio:16/9;background:#141414 center/cover no-repeat}
+.chero{position:relative;margin:clamp(40px,7vh,80px) 0 0;aspect-ratio:16/9;background:#141414 center/cover no-repeat}
+/* live hero: the button covers the frame so the page keeps scrolling, then shrinks to its pill while you're in there */
+.chero iframe{position:absolute;inset:0;width:100%;height:100%;border:0;opacity:0;transition:opacity .6s}.chero.live iframe{opacity:1}.chero.live{outline:1px solid var(--line)}
+.cgo{position:absolute;inset:0;z-index:1;display:none;padding:0;background:none;border:0;cursor:inherit}.chero.live .cgo{display:block}
+.chero.on .cgo{inset:30px 30px auto auto}
+.cgo span{position:absolute;top:30px;right:30px;padding:11px 16px;border-radius:99px;background:#fff;color:#0b0b0b;font:500 13px/1 var(--f);text-transform:lowercase;white-space:nowrap}.chero.on .cgo span{position:static;display:block;background:#0b0b0b;color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.4)}   /* reads on the site's dark and cream sections */
+.cgo:focus-visible{outline:none}.cgo:focus-visible span,.chero.on .cgo:hover span{background:var(--red);color:#fff}
 .cgrid{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:clamp(28px,6vw,120px);margin-top:clamp(48px,9vh,110px)}
 .cfacts{border-collapse:collapse;width:100%;font-size:13px;align-self:start}
 .cfacts td{padding:14px 0;border-bottom:1px solid var(--line);vertical-align:top}
@@ -1009,7 +1015,7 @@ const CASES = [
   },
   {
     id:"typsy", title:"Typsy Gypsy", rail:"Typsy Gypsy", sub:"A cover band’s website, built to get them booked",
-    years:"2026", kind:"Web design, video", tint:"#e2dcf2", wide:true, img:"img/work/tg-cover.jpg", imgPos:"center",
+    years:"2026", kind:"Web design, video", tint:"#e2dcf2", wide:true, img:"img/work/tg-cover.jpg", imgPos:"center", live:"https://typsygypsyband.com/",
     g:"radial-gradient(90% 80% at 40% 30%, #6a4bd0 0%, #33206f 40%, #150e2c 72%, #0b0b0b 100%)",
     facts:[["Role","Design, direction and build"],["Year","2026"],["Built with","Claude, Pages CMS and Cloudflare"],["Status","Live"]],
     lead:"Typsy Gypsy is a rock cover band from Wisconsin. I redesigned their website around the one thing it has to do, which is get them booked, and built it with AI using Claude.",
@@ -1075,9 +1081,22 @@ function caseHTML(c, k) {
     ${shots}${mails}${stats}
     <button class="cnext" type="button" data-next="${(k + 1) % CASES.length}"><small>next project</small><span>${esc(nx.title)}</span></button>`;
 }
+/* a case with a live url swaps its cover for the real site on desktop. phones, and a site that's down, keep the cover */
+function liveHero(c) {
+  if (!c.live || !fine || innerWidth <= 820) return;
+  const hero = ci.querySelector('.chero'), go = document.createElement('button'), f = document.createElement('iframe'), label = document.createElement('span');
+  const explore = on => { hero.classList.toggle('on', on); f.inert = !on; label.textContent = on ? 'done' : 'explore the live site';
+    on ? delete go.dataset.cursor : go.dataset.cursor = 'explore'; probeHover(); };
+  go.type = 'button'; go.className = 'cgo'; go.append(label); f.title = c.title + ' website'; f.src = c.live; explore(false);
+  f.addEventListener('load', () => { hero.removeAttribute('role'); hero.removeAttribute('aria-label'); hero.classList.add('live'); }, { once: true });
+  go.addEventListener('click', () => { const on = !hero.classList.contains('on'); explore(on);
+    if (on) { hero.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' }); f.focus({ preventScroll: true }); } });
+  new IntersectionObserver(([e]) => { if (e.intersectionRatio < .5) explore(false); }, { root: caseEl, threshold: .5 }).observe(hero);
+  setTimeout(() => fetch(c.live, { mode: 'no-cors' }).then(() => { if (caseOpen && hero.isConnected) hero.append(go, f); }).catch(() => {}), 850);   // after the sheet has slid up
+}
 function openCase(k, fromHash) {
   const c = CASES.find(x => x.id === PROJECTS[k].id) || CASES[k]; k = CASES.indexOf(c);
-  ci.innerHTML = caseHTML(c, k); caseIdx = k; caseEl.scrollTop = 0;
+  ci.innerHTML = caseHTML(c, k); caseIdx = k; caseEl.scrollTop = 0; liveHero(c);
   ci.querySelectorAll('.crow').forEach(row => { const nav = row.previousElementSibling.querySelectorAll('.cnav button');
     const upd = () => { nav[0].disabled = row.scrollLeft < 4; nav[1].disabled = row.scrollLeft > row.scrollWidth - row.clientWidth - 4; };
     nav.forEach(b => b.addEventListener('click', () => row.scrollBy({ left: +b.dataset.dir * row.clientWidth * .8, behavior: reduce ? 'auto' : 'smooth' })));
@@ -1089,7 +1108,7 @@ function openCase(k, fromHash) {
   setTimeout(() => caseEl.focus({ preventScroll: true }), 30);
 }
 function closeCase(fromHash) {
-  if (!caseOpen) return; closeLb(); caseOpen = false; caseEl.classList.remove('open'); document.documentElement.classList.remove('lock');
+  if (!caseOpen) return; closeLb(); caseOpen = false; ci.querySelectorAll('.chero iframe,.cgo').forEach(x => x.remove()); caseEl.classList.remove('open'); document.documentElement.classList.remove('lock');
   document.title = 'adam edwards · web & email designer';
   if (!fromHash && location.hash) history.pushState(null, '', location.pathname + location.search + '#work');
   if (caseRet && caseRet.focus) caseRet.focus({ preventScroll: true });
